@@ -1,0 +1,40 @@
+// 📡 Trading signals: https://194-242-56-10.sslip.io/m/gh
+// src/app/api/calendar/route.ts
+import { NextRequest, NextResponse } from "next/server";
+import { getCalendar } from "@/features/ipo-calendar/lib/calendar.service";
+import { bearerToken, secretsMatch } from "@/lib/server-secret";
+
+export const dynamic = "force-dynamic";
+
+// ?refresh=true triggers live provider scraping + DB snapshot writes per hit —
+// gate it behind CRON_SECRET via Bearer header only (never ?secret=).
+// Without a secret configured, refresh requests fall back to cached data.
+function isAuthorizedRefresh(request: NextRequest): boolean {
+  const secret = process.env.CRON_SECRET;
+  if (!secret) return false;
+  return secretsMatch(
+    bearerToken(request.headers.get("authorization")),
+    secret
+  );
+}
+
+export async function GET(request: NextRequest) {
+  try {
+    const wantsRefresh =
+      request.nextUrl.searchParams.get("refresh") === "true";
+    const forceRefresh = wantsRefresh && isAuthorizedRefresh(request);
+    const calendar = await getCalendar(forceRefresh);
+
+    return NextResponse.json(calendar, {
+      headers: {
+        "Cache-Control": "public, s-maxage=300, stale-while-revalidate=60",
+      },
+    });
+  } catch (error: unknown) {
+    console.error("[/api/calendar] Error:", error);
+    return NextResponse.json(
+      { error: "Failed to fetch IPO calendar" },
+      { status: 500 }
+    );
+  }
+}

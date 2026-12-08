@@ -1,0 +1,205 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Board {
+  mainboard
+  sme
+}
+
+enum Lifecycle {
+  upcoming
+  open
+  closed
+  listed
+}
+
+enum Registrar {
+  kfintech
+  linkintime
+  bigshare
+  mufg
+  skyline
+  purva
+  maashitla
+}
+
+enum IPOStatus {
+  pending
+  open
+  closed
+  listed
+  withdrawn
+}
+
+model Ipo {
+  id           String    @id @default(cuid())
+  slug         String    @unique
+  name         String
+  symbol       String?
+  board        Board     @default(mainboard)
+  registrar    Registrar @default(kfintech)
+  status       IPOStatus @default(pending)
+  leadManagers String[]
+
+  issueSizeCr  Float
+  priceBandMin Float
+  priceBandMax Float
+  lotSize      Int
+  minInvestment Int
+
+  openDate      DateTime
+  closeDate     DateTime
+  allotmentDate DateTime?
+  listingDate   DateTime?
+  listingPrice  Float?
+
+  exchanges String[]
+
+  createdAt  DateTime   @default(now())
+  updatedAt  DateTime   @updatedAt
+
+  gmpHistory       GmpSnapshot[]
+  subscriptionSnaps SubSnapshot[]
+  reports          Report[]
+  watchlistEntries WatchlistEntry[]
+  alerts           Alert[]
+
+  @@index([slug])
+  @@index([status])
+  @@index([openDate])
+}
+
+model GmpSnapshot {
+  id      String   @id @default(cuid())
+  ipoId   String
+  ipo     Ipo      @relation(fields: [ipoId], references: [id], onDelete: Cascade)
+  gmp     Float
+  date    DateTime @default(now())
+  source  String   @default("investorgain")
+
+  @@index([ipoId, date])
+  @@index([ipoId])
+}
+
+model SubSnapshot {
+  id        String   @id @default(cuid())
+  ipoId     String
+  ipo       Ipo      @relation(fields: [ipoId], references: [id], onDelete: Cascade)
+  qib       Float?
+  nii       Float?
+  retail    Float?
+  total     Float?
+  date      DateTime @default(now())
+
+  @@index([ipoId, date])
+  @@index([ipoId])
+}
+
+model Report {
+  id          String   @id @default(cuid())
+  ipoId       String
+  ipo         Ipo      @relation(fields: [ipoId], references: [id], onDelete: Cascade)
+  overallScore Int
+  verdict     String
+  sections    Json
+  source      String   @default("algorithmic")
+  createdAt   DateTime @default(now())
+
+  @@index([ipoId])
+}
+
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  name      String?
+  avatarUrl String?
+  // Optional mobile, set when the user verifies a phone number (admin OTP
+  // allowlist matches on it). Never a password — this app has no passwords.
+  phone     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  accounts        Account[]
+  alerts          Alert[]
+  watchlistEntries WatchlistEntry[]
+}
+
+// OAuth account links for Auth.js v5 (Google). Required by @auth/prisma-adapter.
+model Account {
+  id                String @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+// Passwordless admin OTP challenges. Only hashes are stored — the code itself
+// never touches the database. One live challenge per identifier (upsert).
+model AdminOtpChallenge {
+  id              String   @id @default(cuid())
+  identifierHash  String   @unique
+  codeHash        String
+  attempts        Int      @default(0)
+  resendAfter     DateTime
+  expiresAt       DateTime
+  createdAt       DateTime @default(now())
+}
+
+model Alert {
+  id        String   @id @default(cuid())
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // Device scoping for the (auth-less) alerts API: rows are partitioned by
+  // the anonymous device id sent in the x-device-id header, so no client can
+  // read or mutate another client's alerts. Superseded by userId once real
+  // auth exists.
+  deviceId  String?
+  ipoId     String?
+  ipo       Ipo?     @relation(fields: [ipoId], references: [id], onDelete: SetNull)
+  trigger   String   // gmp_crossed, subscription_milestone, ipo_opens, allotment_available
+  threshold Float?
+  channel   String   @default("email") // email, push
+  enabled   Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([deviceId])
+  @@index([ipoId])
+  // One alert per device × IPO × trigger — enforced where it matters
+  // (the API always sets all three). Nullable columns stay nullable for
+  // legacy rows; Postgres treats NULLs as distinct so old data migrates.
+  @@unique([deviceId, ipoId, trigger])
+  // Same dedup for signed-in owners (userId rows carry NULL deviceId).
+  @@unique([userId, ipoId, trigger])
+}
+
+model WatchlistEntry {
+  id        String   @id @default(cuid())
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ipoId     String
+  ipo       Ipo      @relation(fields: [ipoId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([userId, ipoId])
+  @@index([userId])
+  @@index([ipoId])
+}
